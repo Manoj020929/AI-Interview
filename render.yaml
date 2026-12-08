@@ -1,0 +1,48 @@
+# Render Blueprint: deploys the website and the interviewer agent together.
+# Both services are always-on paid instances so they never sleep.
+services:
+  - type: web
+    name: talk-with-manoj-web
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: ACCESS_CODE
+        sync: false
+
+  - type: worker
+    name: talk-with-manoj-agent
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt && python agent.py download-files
+    startCommand: python agent.py start
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: CARTESIA_API_KEY
+        sync: false
+      - key: CARTESIA_VOICE_ID
+        sync: false
+      - key: BEY_API_KEY
+        sync: false

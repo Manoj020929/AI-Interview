@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk With Manoj</title>
+<style>
+  :root { --bg:#0b0b12; --card:#161622; --accent:#d4e82a; --text:#f2f2f7; --muted:#9a9ab0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 8px 0 16px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid #2a2a3c; background:#0f0f19; color:var(--text); }
+  button { padding:12px 18px; border:0; border-radius:10px; font-weight:600; cursor:pointer; }
+  .primary { background:var(--accent); color:#111; width:100%; margin-top:16px; }
+  .danger { background:#e5484d; color:#fff; }
+  .ghost { background:#25253a; color:var(--text); }
+  #stage { display:none; }
+  #avatarBox { position:relative; background:#000; border-radius:14px; overflow:hidden; aspect-ratio:16/9; }
+  #avatarVideo { width:100%; height:100%; object-fit:cover; }
+  #status { position:absolute; top:10px; left:12px; background:#000a; padding:4px 10px; border-radius:999px; font-size:12px; }
+  #selfView { position:absolute; right:10px; bottom:10px; width:22%; border-radius:10px; border:2px solid #fff3; }
+  #controls { display:flex; gap:10px; margin:12px 0; }
+  #transcript { height:200px; overflow:auto; font-size:14px; line-height:1.5; }
+  .line b { color:var(--accent); }
+  .line.you b { color:#7aa2ff; }
+  #report { display:none; margin-top:12px; }
+  .scores { display:flex; gap:12px; margin:8px 0; }
+  .score { flex:1; background:#0f0f19; border-radius:10px; padding:10px; text-align:center; }
+  .score span { display:block; font-size:26px; font-weight:700; color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Talk With Manoj</h1>
+
+  <div id="setup" class="card">
+    <label>Your name</label><input id="name" value="">
+    <label>Role</label><input id="role" value="Backend Engineer">
+    <label>Level</label>
+    <select id="level"><option>intern</option><option>junior</option><option selected>mid</option><option>senior</option></select>
+    <label>Focus topics</label><input id="topics" value="Python, REST APIs, SQL, system design">
+    <label>Length (minutes)</label><input id="minutes" type="number" value="15" min="5" max="45">
+    <label>Access code (if required)</label><input id="code" type="password" autocomplete="off">
+    <p style="color:var(--muted);font-size:13px">Your audio and video will be processed by AI.</p>
+    <button class="primary" id="startBtn">Start Interview</button>
+  </div>
+
+  <div id="stage">
+    <div id="avatarBox">
+      <video id="avatarVideo" autoplay playsinline></video>
+      <div id="status">Connecting…</div>
+      <video id="selfView" autoplay muted playsinline></video>
+    </div>
+    <div id="controls">
+      <button class="ghost" id="micBtn">Mute mic</button>
+      <button class="ghost" id="camBtn">Camera off</button>
+      <button class="danger" id="endBtn">End interview</button>
+    </div>
+    <div class="card"><div id="transcript"></div></div>
+    <div id="report" class="card"></div>
+  </div>
+</div>
+
+<script type="module">
+import { Room, RoomEvent, Track } from "https://cdn.jsdelivr.net/npm/livekit-client/+esm";
+
+const $ = (id) => document.getElementById(id);
+let room;
+
+$("startBtn").onclick = async () => {
+  const body = {
+    name: $("name").value || "Candidate",
+    role: $("role").value,
+    level: $("level").value,
+    topics: $("topics").value,
+    minutes: Number($("minutes").value) || 15,
+    code: $("code").value,
+  };
+  $("startBtn").disabled = true;
+  const res = await fetch("/token", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  if (!res.ok) {
+    alert(res.status === 403 ? "Wrong access code." : "Could not start the interview.");
+    $("startBtn").disabled = false;
+    return;
+  }
+  const { token, url } = await res.json();
+
+  room = new Room({ adaptiveStream: true, dynacast: true });
+
+  room.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind === Track.Kind.Video) {
+      track.attach($("avatarVideo"));
+      $("status").textContent = "Live";
+    } else if (track.kind === Track.Kind.Audio) {
+      document.body.appendChild(track.attach()); // plays avatar voice
+    }
+  });
+  room.on(RoomEvent.Disconnected, () => { $("status").textContent = "Ended"; });
+
+  // Live transcript (agent + candidate)
+  room.registerTextStreamHandler("lk.transcription", async (reader, info) => {
+    const text = (await reader.readAll()).trim();
+    if (!text) return;
+    const isMe = info.identity === room.localParticipant.identity;
+    const div = document.createElement("div");
+    div.className = "line " + (isMe ? "you" : "ai");
+    const who = document.createElement("b");
+    who.textContent = isMe ? "You: " : "Interviewer: ";
+    div.append(who, document.createTextNode(text));
+    $("transcript").appendChild(div);
+    $("transcript").scrollTop = $("transcript").scrollHeight;
+  });
+
+  // Final evaluation from the interviewer
+  room.on(RoomEvent.DataReceived, (payload, _p, _k, topic) => {
+    if (topic !== "report") return;
+    showReport(JSON.parse(new TextDecoder().decode(payload)));
+  });
+
+  $("setup").style.display = "none";
+  $("stage").style.display = "block";
+
+  await room.connect(url, token);
+  try { await room.startAudio(); } catch (e) { console.warn("audio start blocked", e); }
+  document.addEventListener("click", () => { room?.startAudio().catch(() => {}); });
+  await room.localParticipant.setMicrophoneEnabled(true);
+  await room.localParticipant.setCameraEnabled(true);
+  const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+  if (camPub?.track) camPub.track.attach($("selfView"));
+  $("status").textContent = "Waiting for interviewer…";
+};
+
+$("micBtn").onclick = async () => {
+  const on = room.localParticipant.isMicrophoneEnabled;
+  await room.localParticipant.setMicrophoneEnabled(!on);
+  $("micBtn").textContent = on ? "Unmute mic" : "Mute mic";
+};
+$("camBtn").onclick = async () => {
+  const on = room.localParticipant.isCameraEnabled;
+  await room.localParticipant.setCameraEnabled(!on);
+  $("camBtn").textContent = on ? "Camera on" : "Camera off";
+};
+$("endBtn").onclick = () => room?.disconnect();
+
+function showReport(r) {
+  const li = (a) => a.map((x) => `<li>${x.replace(/</g, "&lt;")}</li>`).join("");
+  $("report").style.display = "block";
+  $("report").innerHTML = `
+    <h3 style="margin-top:0">Interview report</h3>
+    <div class="scores">
+      <div class="score"><span>${r.overall_score}/10</span>Overall</div>
+      <div class="score"><span>${r.technical_score}/10</span>Technical</div>
+      <div class="score"><span>${r.communication_score}/10</span>Communication</div>
+    </div>
+    <p>${String(r.summary).replace(/</g, "&lt;")}</p>
+    <b>Strengths</b><ul>${li(r.strengths)}</ul>
+    <b>To improve</b><ul>${li(r.improvements)}</ul>`;
+}
+</script>
+</body>
+</html>

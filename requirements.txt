@@ -1,0 +1,6 @@
+livekit-agents[google,deepgram,bey,cartesia,silero]~=1.5
+httpx
+livekit-api
+python-dotenv
+fastapi
+uvicorn[standard]
